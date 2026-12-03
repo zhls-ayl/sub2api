@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 )
@@ -64,6 +65,46 @@ func TestResetCreditConsumesEarliestExpiringCredit(t *testing.T) {
 
 	require.Equal(t, []string{"GET " + manualResetCreditsPath, "POST " + manualResetConsumePath}, upstream.paths)
 	require.Equal(t, "credit-dec-03", upstream.consumeBody["credit_id"])
+	require.NotEmpty(t, upstream.consumeBody["redeem_request_id"])
+}
+
+func TestResetCreditFallsBackWhenCreditLookupTimesOut(t *testing.T) {
+	original := openaiQuotaResetCreditLookupTimeout
+	openaiQuotaResetCreditLookupTimeout = 40 * time.Millisecond
+	t.Cleanup(func() { openaiQuotaResetCreditLookupTimeout = original })
+
+	account := &Account{
+		ID: 260, Platform: PlatformOpenAI, Type: AccountTypeOAuth,
+		Credentials: map[string]any{"chatgpt_account_id": "account-manual-reset"},
+	}
+	repo := &stubQuotaAccountRepo{accounts: map[int64]*Account{account.ID: account}}
+	tokenCache := &stubQuotaTokenCache{tokens: map[string]string{OpenAITokenCacheKey(account): "fake-token"}}
+	upstream := &manualResetUpstream{}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		upstream.paths = append(upstream.paths, r.Method+" "+r.URL.Path)
+		w.Header().Set("content-type", "application/json")
+		switch r.URL.Path {
+		case manualResetCreditsPath:
+			<-r.Context().Done()
+		case manualResetConsumePath:
+			require.NoError(t, json.NewDecoder(r.Body).Decode(&upstream.consumeBody))
+			_, _ = w.Write([]byte(`{"code":"ok","windows_reset":1}`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	svc := NewOpenAIQuotaService(repo, nil, NewOpenAITokenProvider(repo, tokenCache, nil), newQuotaRedirectingFactory(srv), nil)
+	started := time.Now()
+	result, err := svc.ResetCredit(context.Background(), account.ID)
+	elapsed := time.Since(started)
+
+	require.NoError(t, err)
+	require.Equal(t, "ok", result.Code)
+	require.Less(t, elapsed, time.Second)
+	require.Equal(t, []string{"GET " + manualResetCreditsPath, "POST " + manualResetConsumePath}, upstream.paths)
+	require.NotContains(t, upstream.consumeBody, "credit_id")
 	require.NotEmpty(t, upstream.consumeBody["redeem_request_id"])
 }
 
