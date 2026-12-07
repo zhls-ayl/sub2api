@@ -39,6 +39,12 @@ const (
 	openaiQuotaCreditsKey       = "codex_credits_snapshot"
 )
 
+// openaiQuotaResetCreditLookupTimeout bounds the best-effort credit list read
+// before a manual reset. It is shorter than openaiQuotaUpstreamTimeout and
+// uses its own context, so a stalled list falls back to an untargeted consume
+// that still has a full upstream budget. Tests may shorten it.
+var openaiQuotaResetCreditLookupTimeout = 5 * time.Second
+
 // OpenAIRateLimitWindow describes a single rate-limit window returned by
 // /wham/usage. The upstream returns an explicit `null` window when the slot
 // is unused, so consumers should treat a nil pointer as "no data".
@@ -346,8 +352,10 @@ func (s *OpenAIQuotaService) queryResetCreditDetails(ctx context.Context, client
 }
 
 // ResetCredit consumes one rate_limit_reset_credit for the given OpenAI account.
-// The redeem_request_id is auto-generated (uuid-like) — upstream uses it for
-// idempotency. Returns the consumed credit metadata so the UI can refresh.
+// It targets the credit that expires first when the credit details name it,
+// and otherwise lets upstream choose. The redeem_request_id is auto-generated
+// (uuid-like) — upstream uses it for idempotency. Returns the consumed credit
+// metadata so the UI can refresh.
 func (s *OpenAIQuotaService) ResetCredit(ctx context.Context, accountID int64) (*OpenAIQuotaResetResult, error) {
 	redeemRequestID, err := generateRedeemRequestID()
 	if err != nil {
@@ -400,9 +408,18 @@ func (s *OpenAIQuotaService) resetCredit(ctx context.Context, accountID int64, c
 		return nil, infraerrors.Newf(http.StatusBadGateway, "OPENAI_QUOTA_CLIENT_ERROR", "failed to build upstream client: %v", err)
 	}
 
+	agentIdentity := s.isAgentIdentityAccount(ctx, accountID)
+	if !targeted {
+		// A manual reset spends the credit that expires first, like the automatic reset.
+		// The lookup has its own short deadline so a stalled list does not expire
+		// the consume request; an unknown credit still lets upstream choose.
+		lookupCtx, lookupCancel := context.WithTimeout(ctx, openaiQuotaResetCreditLookupTimeout)
+		creditID = earliestOpenAIResetCreditID(s.queryResetCreditDetails(lookupCtx, client, accessToken, chatGPTAccountID, fedRAMP, accountID))
+		lookupCancel()
+	}
+
 	callCtx, cancel := context.WithTimeout(ctx, openaiQuotaUpstreamTimeout)
 	defer cancel()
-	agentIdentity := s.isAgentIdentityAccount(ctx, accountID)
 
 	var payload OpenAIQuotaResetResult
 	for recovered := false; ; {
@@ -412,7 +429,7 @@ func (s *OpenAIQuotaService) resetCredit(ctx context.Context, accountID int64, c
 		}
 		headers["content-type"] = "application/json"
 		body := map[string]string{"redeem_request_id": redeemRequestID}
-		if targeted {
+		if creditID != "" {
 			body["credit_id"] = creditID
 		}
 		resp, err := client.R().
