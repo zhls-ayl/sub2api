@@ -163,6 +163,19 @@ type ResponsesEventToChatState struct {
 	// custom_tool_call that IsServerSideSearchCall then never becomes a tool
 	// call, because xAI runs it itself.
 	XAIServerSideSearch bool
+
+	// textRuneTotal is the rune length of output_text already concatenated into
+	// the single Chat Completions message. textPartRuneStart is where each
+	// (output_index, content_index) part begins in that message. Annotation
+	// indexes are relative to their own part, so later parts must be shifted
+	// the same way the non-streaming converter shifts with textRuneOffset.
+	textRuneTotal     int
+	textPartRuneStart map[chatTextPartKey]int
+}
+
+type chatTextPartKey struct {
+	outputIndex  int
+	contentIndex int
 }
 
 // NewResponsesEventToChatState returns an initialised stream state.
@@ -282,6 +295,8 @@ func resToChatHandleTextDelta(evt *ResponsesStreamEvent, state *ResponsesEventTo
 		return nil
 	}
 	state.SawText = true
+	state.chatTextPartRuneStart(evt.OutputIndex, evt.ContentIndex)
+	state.textRuneTotal += len([]rune(evt.Delta))
 	content := evt.Delta
 	return []ChatCompletionsChunk{makeChatDeltaChunk(state, ChatDelta{Content: &content})}
 }
@@ -290,13 +305,29 @@ func resToChatHandleTextAnnotationAdded(evt *ResponsesStreamEvent, state *Respon
 	if evt == nil || evt.Annotation == nil {
 		return nil
 	}
-	chatAnn, ok := responsesAnnotationToChat(*evt.Annotation, 0)
+	chatAnn, ok := responsesAnnotationToChat(*evt.Annotation, state.chatTextPartRuneStart(evt.OutputIndex, evt.ContentIndex))
 	if !ok {
 		return nil
 	}
 	return []ChatCompletionsChunk{makeChatDeltaChunk(state, ChatDelta{
 		Annotations: []ChatAnnotation{chatAnn},
 	})}
+}
+
+// chatTextPartRuneStart returns the rune offset where this output_text part
+// starts in the concatenated Chat Completions message. The first event for a
+// part, whether a delta or an annotation, records the offset of text already
+// emitted. Later events for the same part reuse that offset.
+func (state *ResponsesEventToChatState) chatTextPartRuneStart(outputIndex, contentIndex int) int {
+	if state.textPartRuneStart == nil {
+		state.textPartRuneStart = make(map[chatTextPartKey]int)
+	}
+	key := chatTextPartKey{outputIndex: outputIndex, contentIndex: contentIndex}
+	if start, ok := state.textPartRuneStart[key]; ok {
+		return start
+	}
+	state.textPartRuneStart[key] = state.textRuneTotal
+	return state.textRuneTotal
 }
 
 func responsesAnnotationToChat(ann ResponsesAnnotation, runeOffset int) (ChatAnnotation, bool) {
