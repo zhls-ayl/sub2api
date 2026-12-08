@@ -35,14 +35,26 @@ func ResponsesToChatCompletions(resp *ResponsesResponse, model string) *ChatComp
 	var refusalText string
 	var reasoningText string
 	var toolCalls []ChatToolCall
+	var annotations []ChatAnnotation
+	textRuneOffset := 0
 
 	for _, item := range resp.Output {
 		switch item.Type {
 		case "message":
 			for _, part := range item.Content {
 				switch {
-				case part.Type == "output_text" && part.Text != "":
-					contentText += part.Text
+				case part.Type == "output_text":
+					if len(part.Annotations) > 0 {
+						for _, ann := range part.Annotations {
+							if chatAnn, ok := responsesAnnotationToChat(ann, textRuneOffset); ok {
+								annotations = append(annotations, chatAnn)
+							}
+						}
+					}
+					if part.Text != "" {
+						contentText += part.Text
+						textRuneOffset += len([]rune(part.Text))
+					}
 				case part.Type == "refusal" && part.Refusal != "":
 					refusalText += part.Refusal
 				}
@@ -78,6 +90,9 @@ func ResponsesToChatCompletions(resp *ResponsesResponse, model string) *ChatComp
 	msg := ChatMessage{Role: "assistant", Refusal: refusalText}
 	if len(toolCalls) > 0 {
 		msg.ToolCalls = toolCalls
+	}
+	if len(annotations) > 0 {
+		msg.Annotations = annotations
 	}
 	if contentText != "" {
 		raw, _ := json.Marshal(contentText)
@@ -148,6 +163,19 @@ type ResponsesEventToChatState struct {
 	// custom_tool_call that IsServerSideSearchCall then never becomes a tool
 	// call, because xAI runs it itself.
 	XAIServerSideSearch bool
+
+	// textRuneTotal is the rune length of output_text already concatenated into
+	// the single Chat Completions message. textPartRuneStart is where each
+	// (output_index, content_index) part begins in that message. Annotation
+	// indexes are relative to their own part, so later parts must be shifted
+	// the same way the non-streaming converter shifts with textRuneOffset.
+	textRuneTotal     int
+	textPartRuneStart map[chatTextPartKey]int
+}
+
+type chatTextPartKey struct {
+	outputIndex  int
+	contentIndex int
 }
 
 // NewResponsesEventToChatState returns an initialised stream state.
@@ -168,6 +196,8 @@ func ResponsesEventToChatChunks(evt *ResponsesStreamEvent, state *ResponsesEvent
 		return resToChatHandleCreated(evt, state)
 	case "response.output_text.delta":
 		return resToChatHandleTextDelta(evt, state)
+	case "response.output_text.annotation.added":
+		return resToChatHandleTextAnnotationAdded(evt, state)
 	case "response.refusal.delta":
 		return resToChatHandleRefusalDelta(evt, state)
 	case "response.output_item.added":
@@ -265,8 +295,60 @@ func resToChatHandleTextDelta(evt *ResponsesStreamEvent, state *ResponsesEventTo
 		return nil
 	}
 	state.SawText = true
+	state.chatTextPartRuneStart(evt.OutputIndex, evt.ContentIndex)
+	state.textRuneTotal += len([]rune(evt.Delta))
 	content := evt.Delta
 	return []ChatCompletionsChunk{makeChatDeltaChunk(state, ChatDelta{Content: &content})}
+}
+
+func resToChatHandleTextAnnotationAdded(evt *ResponsesStreamEvent, state *ResponsesEventToChatState) []ChatCompletionsChunk {
+	if evt == nil || evt.Annotation == nil {
+		return nil
+	}
+	chatAnn, ok := responsesAnnotationToChat(*evt.Annotation, state.chatTextPartRuneStart(evt.OutputIndex, evt.ContentIndex))
+	if !ok {
+		return nil
+	}
+	return []ChatCompletionsChunk{makeChatDeltaChunk(state, ChatDelta{
+		Annotations: []ChatAnnotation{chatAnn},
+	})}
+}
+
+// chatTextPartRuneStart returns the rune offset where this output_text part
+// starts in the concatenated Chat Completions message. The first event for a
+// part, whether a delta or an annotation, records the offset of text already
+// emitted. Later events for the same part reuse that offset.
+func (state *ResponsesEventToChatState) chatTextPartRuneStart(outputIndex, contentIndex int) int {
+	if state.textPartRuneStart == nil {
+		state.textPartRuneStart = make(map[chatTextPartKey]int)
+	}
+	key := chatTextPartKey{outputIndex: outputIndex, contentIndex: contentIndex}
+	if start, ok := state.textPartRuneStart[key]; ok {
+		return start
+	}
+	state.textPartRuneStart[key] = state.textRuneTotal
+	return state.textRuneTotal
+}
+
+func responsesAnnotationToChat(ann ResponsesAnnotation, runeOffset int) (ChatAnnotation, bool) {
+	if ann.Type != "url_citation" || strings.TrimSpace(ann.URL) == "" {
+		return ChatAnnotation{}, false
+	}
+	startIdx := ann.StartIndex
+	endIdx := ann.EndIndex
+	if runeOffset > 0 && (startIdx > 0 || endIdx > 0) {
+		startIdx += runeOffset
+		endIdx += runeOffset
+	}
+	return ChatAnnotation{
+		Type: "url_citation",
+		URLCitation: &ChatURLCitation{
+			URL:        ann.URL,
+			Title:      ann.Title,
+			StartIndex: startIdx,
+			EndIndex:   endIdx,
+		},
+	}, true
 }
 
 func resToChatHandleRefusalDelta(evt *ResponsesStreamEvent, state *ResponsesEventToChatState) []ChatCompletionsChunk {

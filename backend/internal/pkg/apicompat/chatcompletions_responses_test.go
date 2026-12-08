@@ -1297,6 +1297,74 @@ func TestResponsesEventToChatChunks_TextDelta(t *testing.T) {
 	assert.Equal(t, "Hello", *chunks[0].Choices[0].Delta.Content)
 }
 
+func TestResponsesEventToChatChunks_AnnotationOffsetAcrossTextParts(t *testing.T) {
+	state := NewResponsesEventToChatState()
+	state.Model = "gpt-4o"
+	state.SentRole = true
+
+	// 第一段「你好」是 2 个 rune。第二段引用的下标相对本段，拼进同一条消息后要加上这段起点。
+	for _, delta := range []string{"你", "好"} {
+		ResponsesEventToChatChunks(&ResponsesStreamEvent{
+			Type:         "response.output_text.delta",
+			OutputIndex:  0,
+			ContentIndex: 0,
+			Delta:        delta,
+		}, state)
+	}
+	chunks := ResponsesEventToChatChunks(&ResponsesStreamEvent{
+		Type:         "response.output_text.annotation.added",
+		OutputIndex:  0,
+		ContentIndex: 0,
+		Annotation: &ResponsesAnnotation{
+			Type: "url_citation", URL: "https://example.com/first", Title: "First",
+			StartIndex: 0, EndIndex: 2,
+		},
+	}, state)
+	require.Len(t, chunks, 1)
+	require.Len(t, chunks[0].Choices[0].Delta.Annotations, 1)
+	first := chunks[0].Choices[0].Delta.Annotations[0].URLCitation
+	require.NotNil(t, first)
+	assert.Equal(t, 0, first.StartIndex)
+	assert.Equal(t, 2, first.EndIndex)
+
+	ResponsesEventToChatChunks(&ResponsesStreamEvent{
+		Type:         "response.output_text.delta",
+		OutputIndex:  1,
+		ContentIndex: 0,
+		Delta:        "world",
+	}, state)
+	chunks = ResponsesEventToChatChunks(&ResponsesStreamEvent{
+		Type:         "response.output_text.annotation.added",
+		OutputIndex:  1,
+		ContentIndex: 0,
+		Annotation: &ResponsesAnnotation{
+			Type: "url_citation", URL: "https://example.com/second", Title: "Second",
+			StartIndex: 0, EndIndex: 5,
+		},
+	}, state)
+	require.Len(t, chunks, 1)
+	second := chunks[0].Choices[0].Delta.Annotations[0].URLCitation
+	require.NotNil(t, second)
+	assert.Equal(t, 2, second.StartIndex)
+	assert.Equal(t, 7, second.EndIndex)
+
+	// 同一条消息里的下一个 content part 继续累加，不从 0 重新计。
+	chunks = ResponsesEventToChatChunks(&ResponsesStreamEvent{
+		Type:         "response.output_text.annotation.added",
+		OutputIndex:  1,
+		ContentIndex: 1,
+		Annotation: &ResponsesAnnotation{
+			Type: "url_citation", URL: "https://example.com/third", Title: "Third",
+			StartIndex: 1, EndIndex: 3,
+		},
+	}, state)
+	require.Len(t, chunks, 1)
+	third := chunks[0].Choices[0].Delta.Annotations[0].URLCitation
+	require.NotNil(t, third)
+	assert.Equal(t, 8, third.StartIndex)
+	assert.Equal(t, 10, third.EndIndex)
+}
+
 func TestResponsesEventToChatChunks_ToolCallDelta(t *testing.T) {
 	state := NewResponsesEventToChatState()
 	state.Model = "gpt-4o"
