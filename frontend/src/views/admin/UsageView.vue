@@ -169,10 +169,10 @@
   <UsageExportProgress :show="exportProgress.show" :progress="exportProgress.progress" :current="exportProgress.current" :total="exportProgress.total" :estimated-time="exportProgress.estimatedTime" @cancel="cancelExport" />
   <UsageCleanupDialog
     :show="cleanupDialogVisible"
+    :model-options="modelNameOptions"
     :filters="filters"
     :start-date="startDate"
     :end-date="endDate"
-    :model-options="modelNameOptions"
     @close="cleanupDialogVisible = false"
   />
   <ConfirmDialog
