@@ -132,7 +132,7 @@ func newDrainMessagesHarnessWith(t *testing.T, opts drainHarnessOptions) *drainM
 	gw := service.NewGatewayService(
 		nil, &fakeGroupRepo{group: group}, usageRepo, nil, nil, nil, nil, nil, cfg,
 		snapshot, concurrencyService, service.NewBillingService(cfg, nil), nil, nil, nil, upstream,
-		service.NewDeferredService(nil, nil, 0), nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil,
+		service.NewDeferredService(nil, nil, 0), nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil,
 	)
 	billingCache := service.NewBillingCacheService(nil, nil, nil, nil, nil, nil, cfg, nil)
 	t.Cleanup(billingCache.Stop)

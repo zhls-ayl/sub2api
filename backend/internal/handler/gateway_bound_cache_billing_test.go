@@ -99,7 +99,7 @@ func TestGatewayMessagesForceCacheBillingFollowsServingAccount(t *testing.T) {
 			gw := service.NewGatewayService(
 				nil, &fakeGroupRepo{group: group}, usageRepo, nil, nil, nil, nil, &stickyWritebackCache{accountID: tt.bound}, cfg,
 				snapshot, nil, service.NewBillingService(cfg, nil), nil, nil, nil, upstream,
-				&service.DeferredService{}, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil,
+				&service.DeferredService{}, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil,
 			)
 			billingCache := service.NewBillingCacheService(nil, nil, nil, nil, nil, nil, cfg, nil)
 			t.Cleanup(billingCache.Stop)
