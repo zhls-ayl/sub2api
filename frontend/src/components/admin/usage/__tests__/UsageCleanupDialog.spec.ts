@@ -1,6 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
+import type { AdminUsageQueryParams } from '@/api/admin/usage'
 import UsageCleanupDialog from '../UsageCleanupDialog.vue'
+import UsageFilters from '../UsageFilters.vue'
 import Pagination from '@/components/common/Pagination.vue'
 
 const { listCleanupTasks, createCleanupTask, showError } = vi.hoisted(() => ({
@@ -56,7 +58,6 @@ vi.mock('@/api/admin', () => ({
     },
   },
 }))
-
 enableAutoUnmount(afterEach)
 
 beforeEach(() => {
@@ -71,12 +72,16 @@ afterEach(() => {
 })
 
 const page = (number: number) => ({ items: [{ id: number, status: 'succeeded', deleted_rows: number, filters: {} }], total: 15, page: number, page_size: 5 })
-
-async function openDialog() {
-  listCleanupTasks.mockResolvedValueOnce(page(1))
+async function openDialog(filters: AdminUsageQueryParams = {}) {
+  listCleanupTasks.mockResolvedValue(page(1))
   const wrapper = mount(UsageCleanupDialog, {
-    props: { show: false, filters: {}, startDate: '2026-09-01', endDate: '2026-09-02' },
-    global: { stubs: { BaseDialog: { template: '<div><slot/><slot name="footer"/></div>' }, UsageFilters: true, ConfirmDialog: true, Pagination: true } },
+    props: { show: false, filters, startDate: '2026-09-01', endDate: '2026-09-02' },
+    global: {
+      stubs: {
+        BaseDialog: { props: ['show'], template: '<div v-if="show"><slot/><slot name="footer"/></div>' },
+        Pagination: true
+      }
+    },
   })
   await wrapper.setProps({ show: true })
   await flushPromises()
@@ -157,6 +162,75 @@ describe('UsageCleanupDialog', () => {
       upstream_model_mismatch: false,
     }))
     wrapper.unmount()
+  })
+})
+
+describe('cleanup filters', () => {
+  const extendedCleanupFilters = {
+    native_compaction_v2: true,
+    billing_mode: 'image',
+    upstream_model_mismatch: false,
+  }
+  const nonCleanupOnly: Partial<AdminUsageQueryParams> = {
+    error_phase: 'upstream',
+    error_category: 'rate_limit',
+    status_code: 429,
+    exact_total: true,
+    sort_by: 'created_at',
+    sort_order: 'desc',
+  }
+
+  it('keeps extended usage filters available on the usage list', () => {
+    const wrapper = mount(UsageFilters, {
+      props: { modelValue: { ...extendedCleanupFilters }, startDate: '2026-09-01', endDate: '2026-09-02', exporting: false }
+    })
+    const choices = wrapper.findAll('button[aria-haspopup]').map(button => button.text())
+    expect(choices).toEqual(expect.arrayContaining([
+      'usage.compactionOnly', 'admin.usage.billingModeImage', 'admin.usage.upstreamModelMatchedOnly'
+    ]))
+  })
+
+  it('shows only filters that can constrain cleanup', async () => {
+    const wrapper = await openDialog({ ...extendedCleanupFilters, ...nonCleanupOnly, request_type: 'sync', billing_type: 0 })
+    expect(new Set(wrapper.findAll('label').map(label => label.text()))).toEqual(new Set([
+      'admin.usage.userFilter', 'usage.apiKeyFilter', 'usage.model', 'admin.usage.account',
+      'usage.type', 'usage.compactionFilter', 'admin.usage.billingType', 'admin.usage.billingMode',
+      'admin.usage.upstreamModelAudit', 'admin.usage.group'
+    ]))
+    const choices = wrapper.findAll('button[aria-haspopup]').map(button => button.text())
+    expect(choices).toHaveLength(7)
+    expect(choices).toEqual(expect.arrayContaining([
+      'usage.sync', 'usage.compactionOnly', 'admin.usage.billingTypeBalance',
+      'admin.usage.billingModeImage', 'admin.usage.upstreamModelMatchedOnly'
+    ]))
+  })
+
+  it.each([
+    { input: { request_type: 'sync' as const }, expected: { request_type: 'sync', stream: false } },
+    { input: { stream: true }, expected: { stream: true } }
+  ])('submits only supported conditions with $input', async ({ input, expected }) => {
+    const supported = {
+      user_id: 1,
+      api_key_id: 2,
+      account_id: 3,
+      group_id: 4,
+      model: 'example',
+      billing_type: 0,
+      ...extendedCleanupFilters,
+    }
+    const wrapper = await openDialog({ ...supported, ...nonCleanupOnly, ...input })
+    await wrapper.get('button.btn-danger').trigger('click')
+    const confirm = wrapper.findAll('button').find(button => button.text() === 'admin.usage.cleanup.confirmSubmit')
+    await confirm!.trigger('click')
+    await flushPromises()
+    expect(createCleanupTask).toHaveBeenCalledTimes(1)
+    expect(createCleanupTask.mock.calls[0][0]).toStrictEqual({
+      ...supported,
+      ...expected,
+      start_date: '2026-09-01',
+      end_date: '2026-09-02',
+      timezone: expect.any(String)
+    })
   })
 })
 
