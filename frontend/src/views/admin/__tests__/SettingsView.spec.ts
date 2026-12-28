@@ -7,6 +7,7 @@ import enSettings from "@/i18n/locales/en/admin/settings";
 import zhCommon from "@/i18n/locales/zh/common";
 import zhSettings from "@/i18n/locales/zh/admin/settings";
 import Select from "@/components/common/Select.vue";
+import TotpStepUpDialog from "@/components/auth/TotpStepUpDialog.vue";
 import SettingsView from "../SettingsView.vue";
 
 const {
@@ -14,6 +15,8 @@ const {
   updateSettings,
   getWebSearchEmulationConfig,
   updateWebSearchEmulationConfig,
+  getKiroMixedToolWebSearchConfig,
+  updateKiroMixedToolWebSearchConfig,
   getAdminApiKey,
   getOverloadCooldownSettings,
   getRateLimit429CooldownSettings,
@@ -42,6 +45,8 @@ const {
   updateSettings: vi.fn(),
   getWebSearchEmulationConfig: vi.fn(),
   updateWebSearchEmulationConfig: vi.fn(),
+  getKiroMixedToolWebSearchConfig: vi.fn(),
+  updateKiroMixedToolWebSearchConfig: vi.fn(),
   getAdminApiKey: vi.fn(),
   getOverloadCooldownSettings: vi.fn(),
   getRateLimit429CooldownSettings: vi.fn(),
@@ -89,6 +94,8 @@ vi.mock("@/api", () => ({
       updateSettings,
       getWebSearchEmulationConfig,
       updateWebSearchEmulationConfig,
+      getKiroMixedToolWebSearchConfig,
+      updateKiroMixedToolWebSearchConfig,
       getAdminApiKey,
       getOverloadCooldownSettings,
       getRateLimit429CooldownSettings,
@@ -348,6 +355,7 @@ const baseSettingsResponse = {
   custom_menu_items: [],
   custom_endpoints: [],
   frontend_url: "",
+  frontend_url_allowlist: [],
   smtp_host: "",
   smtp_port: 587,
   smtp_username: "",
@@ -507,6 +515,7 @@ function mountView() {
     global: {
       stubs: {
         AppLayout: AppLayoutStub,
+        AdminAccessKeysSettings: true,
         Toggle: ToggleStub,
         Icon: true,
         ConfirmDialog: true,
@@ -590,6 +599,8 @@ describe("admin SettingsView payment visible method controls", () => {
     updateSettings.mockReset();
     getWebSearchEmulationConfig.mockReset();
     updateWebSearchEmulationConfig.mockReset();
+    getKiroMixedToolWebSearchConfig.mockReset();
+    updateKiroMixedToolWebSearchConfig.mockReset();
     getAdminApiKey.mockReset();
     getOverloadCooldownSettings.mockReset();
     getRateLimit429CooldownSettings.mockReset();
@@ -626,6 +637,8 @@ describe("admin SettingsView payment visible method controls", () => {
       enabled: false,
       providers: [],
     });
+    getKiroMixedToolWebSearchConfig.mockResolvedValue({ enabled: false });
+    updateKiroMixedToolWebSearchConfig.mockResolvedValue({ enabled: false });
     getAdminApiKey.mockResolvedValue({
       exists: false,
       masked_key: "",
@@ -765,6 +778,92 @@ describe("admin SettingsView payment visible method controls", () => {
 
     expect(wrapper.text()).not.toContain("可见方式");
     expect(wrapper.text()).not.toContain("支付来源");
+  });
+
+  it("does not replay stale security switches when saving another tab", async () => {
+    getSettings.mockResolvedValue({
+      ...baseSettingsResponse,
+      step_up_enabled: false,
+      session_binding_enabled: false,
+    });
+    const wrapper = mountView();
+    await flushPromises();
+
+    // Another admin changed these after the page loaded. Model a partial PUT.
+    const current = {
+      ...baseSettingsResponse,
+      totp_enabled: true,
+      step_up_enabled: true,
+      session_binding_enabled: true,
+      passkey_enabled: false,
+    };
+    updateSettings.mockImplementation(async (payload) => ({ ...current, ...payload }));
+    await wrapper.get('[data-testid="compact-home-toggle"]').setValue(true);
+    await wrapper.get("form").trigger("submit.prevent");
+    await flushPromises();
+
+    await openSecurityTab(wrapper);
+    expect(wrapper.get<HTMLInputElement>('[data-testid="totp-toggle"]').element.checked).toBe(true);
+    expect(wrapper.get<HTMLInputElement>('[data-testid="step-up-toggle"]').element.checked).toBe(true);
+    await wrapper.get('[data-testid="compact-home-toggle"]').setValue(false);
+    await wrapper.get("form").trigger("submit.prevent");
+    await flushPromises();
+
+    expect(updateSettings.mock.calls.map(([payload]) => payload.compact_home_enabled)).toEqual([
+      true, false,
+    ]);
+    for (const [payload] of updateSettings.mock.calls) {
+      expect(payload).not.toHaveProperty("totp_enabled");
+      expect(payload).not.toHaveProperty("step_up_enabled");
+      expect(payload).not.toHaveProperty("passkey_enabled");
+      expect(payload).not.toHaveProperty("session_binding_enabled");
+    }
+  });
+
+  it("keeps an explicit step-up disable across verification without replaying TOTP", async () => {
+    getSettings.mockResolvedValue({
+      ...baseSettingsResponse,
+      step_up_enabled: true,
+      totp_enabled: true,
+      totp_encryption_key_configured: true,
+    });
+    const wrapper = mountView();
+    await flushPromises();
+    await openSecurityTab(wrapper);
+    const totp = wrapper.get('[data-testid="totp-toggle"]');
+    await totp.setValue(false);
+    await totp.setValue(true);
+    await wrapper.get('[data-testid="step-up-toggle"]').setValue(false);
+    updateSettings.mockRejectedValueOnce({ reason: "STEP_UP_REQUIRED" });
+    await wrapper.get("form").trigger("submit.prevent");
+    await flushPromises();
+    expect(updateSettings).toHaveBeenCalledTimes(1);
+    const prompt = wrapper.getComponent(TotpStepUpDialog).props("controller");
+    expect(prompt.visible.value).toBe(true);
+    prompt.onVerified();
+    await flushPromises();
+
+    expect(updateSettings).toHaveBeenCalledTimes(2);
+    for (const [payload] of updateSettings.mock.calls) {
+      expect(payload.step_up_enabled).toBe(false);
+      expect(payload).not.toHaveProperty("totp_enabled");
+    }
+  });
+
+  it("retries explicit TOTP edits after a failed save and clears them only on success", async () => {
+    getSettings.mockResolvedValue({ ...baseSettingsResponse, totp_encryption_key_configured: true });
+    const wrapper = mountView();
+    await flushPromises();
+    await openSecurityTab(wrapper);
+    await wrapper.get('[data-testid="totp-toggle"]').setValue(true);
+    updateSettings.mockRejectedValueOnce(new Error("save failed"));
+    for (let i = 0; i < 3; i++) {
+      await wrapper.get("form").trigger("submit.prevent");
+      await flushPromises();
+    }
+    expect(updateSettings.mock.calls.map(([payload]) => payload.totp_enabled)).toEqual([
+      true, true, undefined,
+    ]);
   });
 
   it("shows valid passkey RP configuration and persists the sign-in toggle", async () => {
@@ -1014,6 +1113,56 @@ describe("admin SettingsView payment visible method controls", () => {
       expect.objectContaining({
         api_key_acl_trust_forwarded_ip: true,
         forwarded_client_ip_headers: ["Cf-Connecting-Ip", "X-Client-Ip"],
+      }),
+    );
+  });
+
+  it("loads, validates, and saves frontend_url_allowlist under password reset settings", async () => {
+    getSettings.mockResolvedValueOnce({
+      ...baseSettingsResponse,
+      email_verify_enabled: true,
+      password_reset_enabled: true,
+      frontend_url: "https://main.example.com",
+      frontend_url_allowlist: [
+        "https://mirror.example.com",
+        "https://alt.example.com/portal",
+      ],
+    });
+    const wrapper = mountView();
+
+    await flushPromises();
+    await openSecurityTab(wrapper);
+
+    const textarea = wrapper.get('[data-testid="frontend-url-allowlist-input"]');
+    expect((textarea.element as HTMLTextAreaElement).value).toBe(
+      "https://mirror.example.com\nhttps://alt.example.com/portal",
+    );
+
+    // Invalid entry blocks submit and surfaces an error
+    showError.mockClear();
+    updateSettings.mockClear();
+    await textarea.setValue("https://mirror.example.com\nhttps://user:pass@evil.example.com");
+    await wrapper.find("form").trigger("submit.prevent");
+    await flushPromises();
+    expect(showError).toHaveBeenCalledTimes(1);
+    expect(updateSettings).not.toHaveBeenCalled();
+
+    // Valid entries trim trailing slashes, skip blank lines, and deduplicate
+    showError.mockClear();
+    await textarea.setValue(
+      "  https://mirror.example.com/ \n\nhttps://mirror.example.com\nhttps://new.example.com:8443/sub/\n",
+    );
+    await wrapper.find("form").trigger("submit.prevent");
+    await flushPromises();
+
+    expect(showError).not.toHaveBeenCalled();
+    expect(updateSettings).toHaveBeenCalledWith(
+      expect.objectContaining({
+        frontend_url: "https://main.example.com",
+        frontend_url_allowlist: [
+          "https://mirror.example.com",
+          "https://new.example.com:8443/sub",
+        ],
       }),
     );
   });
@@ -1777,6 +1926,8 @@ describe("admin SettingsView wechat connect controls", () => {
     updateSettings.mockReset();
     getWebSearchEmulationConfig.mockReset();
     updateWebSearchEmulationConfig.mockReset();
+    getKiroMixedToolWebSearchConfig.mockReset();
+    updateKiroMixedToolWebSearchConfig.mockReset();
     getAdminApiKey.mockReset();
     getOverloadCooldownSettings.mockReset();
     getRateLimit429CooldownSettings.mockReset();
@@ -1812,6 +1963,8 @@ describe("admin SettingsView wechat connect controls", () => {
       enabled: false,
       providers: [],
     });
+    getKiroMixedToolWebSearchConfig.mockResolvedValue({ enabled: false });
+    updateKiroMixedToolWebSearchConfig.mockResolvedValue({ enabled: false });
     getAdminApiKey.mockResolvedValue({
       exists: false,
       masked_key: "",
@@ -2023,6 +2176,8 @@ describe("admin SettingsView platform quota matrix", () => {
     updateSettings.mockReset();
     getWebSearchEmulationConfig.mockReset();
     updateWebSearchEmulationConfig.mockReset();
+    getKiroMixedToolWebSearchConfig.mockReset();
+    updateKiroMixedToolWebSearchConfig.mockReset();
     getAdminApiKey.mockReset();
     getOverloadCooldownSettings.mockReset();
     getRateLimit429CooldownSettings.mockReset();
@@ -2049,6 +2204,8 @@ describe("admin SettingsView platform quota matrix", () => {
     }));
     getWebSearchEmulationConfig.mockResolvedValue({ enabled: false, providers: [] });
     updateWebSearchEmulationConfig.mockResolvedValue({ enabled: false, providers: [] });
+    getKiroMixedToolWebSearchConfig.mockResolvedValue({ enabled: false });
+    updateKiroMixedToolWebSearchConfig.mockResolvedValue({ enabled: false });
     getAdminApiKey.mockResolvedValue({ exists: false, masked_key: "" });
     getOverloadCooldownSettings.mockResolvedValue({});
     getRateLimit429CooldownSettings.mockResolvedValue({});

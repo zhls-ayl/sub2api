@@ -109,7 +109,7 @@ func TestResponsesToAnthropicRequest_CompactionTriggerBecomesSummaryPrompt(t *te
 	last := out.Messages[len(out.Messages)-1]
 	require.Equal(t, "user", last.Role)
 	// 原 user 消息与摘要指令都是 user 角色，会被合并成一条（两个文本块）。
-	text := anthropicMessageText(t, last)
+	text := compactionMessageText(t, last)
 	require.Contains(t, text, "帮我改代码")
 	require.Contains(t, text, CompactionSummaryPrompt)
 }
@@ -130,7 +130,7 @@ func TestResponsesToAnthropicRequest_CompactionItemReplaysSummary(t *testing.T) 
 	require.NoError(t, err)
 	require.NotEmpty(t, out.Messages)
 
-	first := anthropicMessageText(t, out.Messages[0])
+	first := compactionMessageText(t, out.Messages[0])
 	require.Contains(t, first, "<conversation_summary>")
 	require.Contains(t, first, "前文摘要正文")
 	require.Contains(t, first, "</conversation_summary>")
@@ -152,7 +152,7 @@ func TestResponsesToAnthropicRequest_CompactionItemUsesPlainSummary(t *testing.T
 	require.NoError(t, err)
 	require.NotEmpty(t, out.Messages)
 
-	first := anthropicMessageText(t, out.Messages[0])
+	first := compactionMessageText(t, out.Messages[0])
 	require.Contains(t, first, "明文摘要")
 	// 上游原生的不透明密文不是本网关信封，不得被当作摘要正文泄漏进请求体。
 	require.NotContains(t, first, "opaque-from-other-upstream")
@@ -173,7 +173,7 @@ func TestResponsesToAnthropicRequest_CompactionItemWithoutSummarySkipped(t *test
 	require.NoError(t, err)
 	require.Len(t, out.Messages, 1)
 
-	only := anthropicMessageText(t, out.Messages[0])
+	only := compactionMessageText(t, out.Messages[0])
 	require.Equal(t, "继续", only)
 	require.NotContains(t, only, "<conversation_summary>")
 }
@@ -201,10 +201,10 @@ func rawURLBase64(t *testing.T, payload string) string {
 	return base64.RawURLEncoding.EncodeToString([]byte(payload))
 }
 
-// anthropicMessageText 取出消息的全部文本。Content 是多态的：单条消息为纯字符串，
+// compactionMessageText 取出消息的全部文本。Content 是多态的：单条消息为纯字符串，
 // 而 mergeConsecutiveMessages 合并同角色消息后会变成内容块数组（Anthropic 要求
 // 角色交替，所以合并是预期行为）。断言必须同时兼容两种形态。
-func anthropicMessageText(t *testing.T, msg AnthropicMessage) string {
+func compactionMessageText(t *testing.T, msg AnthropicMessage) string {
 	t.Helper()
 
 	var plain string

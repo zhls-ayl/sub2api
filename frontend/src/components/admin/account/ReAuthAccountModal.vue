@@ -885,10 +885,18 @@ const handleExchangeCode = async () => {
     })
     if (!tokenInfo) return
 
+    // Stored keys missing from the payload are kept; blank these so another Google account's values don't stay.
+    const credentials = {
+      ...antigravityOAuth.buildCredentials(tokenInfo),
+      project_id: tokenInfo.project_id ?? '',
+      email: tokenInfo.email ?? '',
+      plan_type: tokenInfo.plan_type ?? ''
+    }
+
     try {
       await updateAccountCredentials({
         type: 'oauth',
-        credentials: buildUpdatedCredentials(antigravityOAuth.buildCredentials(tokenInfo))
+        credentials: buildUpdatedCredentials(credentials)
       })
     } catch (error: any) {
       antigravityOAuth.error.value = error.response?.data?.detail || t('admin.accounts.oauth.authFailed')
