@@ -1743,6 +1743,20 @@ func (r *accountRepository) SetGrokOAuthRefreshErrorIfCredentialsUnchanged(
 	expectedProxyID *int64,
 	errorMsg string,
 ) (bool, error) {
+	return r.setOAuthErrorIfCredentialsUnchanged(ctx, id, service.PlatformGrok, expectedCredentials, expectedProxyID, errorMsg)
+}
+
+// SetOpenAIOAuthErrorIfCredentialsUnchanged applies a quota rejection only to
+// the active credentials used by the request, even if reauthorization races it.
+func (r *accountRepository) SetOpenAIOAuthErrorIfCredentialsUnchanged(
+	ctx context.Context, id int64, expectedCredentials map[string]any, expectedProxyID *int64, errorMsg string,
+) (bool, error) {
+	return r.setOAuthErrorIfCredentialsUnchanged(ctx, id, service.PlatformOpenAI, expectedCredentials, expectedProxyID, errorMsg)
+}
+
+func (r *accountRepository) setOAuthErrorIfCredentialsUnchanged(
+	ctx context.Context, id int64, platform string, expectedCredentials map[string]any, expectedProxyID *int64, errorMsg string,
+) (bool, error) {
 	if r == nil || r.sql == nil {
 		return false, errors.New("account repository SQL executor is not configured")
 	}
@@ -1772,7 +1786,7 @@ func (r *accountRepository) SetGrokOAuthRefreshErrorIfCredentialsUnchanged(
 		service.StatusError,
 		errorMsg,
 		id,
-		service.PlatformGrok,
+		platform,
 		service.AccountTypeOAuth,
 		service.StatusActive,
 		string(expectedJSON),
@@ -2451,6 +2465,34 @@ func (r *accountRepository) ClearRateLimitIfObserved(ctx context.Context, id int
 	}
 	if err := enqueueSchedulerOutbox(ctx, r.sql, service.SchedulerOutboxEventAccountChanged, &id, nil, nil); err != nil {
 		logger.LegacyPrintf("repository.account", "[SchedulerOutbox] enqueue observed rate-limit clear failed: account=%d err=%v", id, err)
+	}
+	r.syncSchedulerAccountSnapshot(ctx, id)
+	return true, nil
+}
+
+// ClearAnthropicOAuthRateLimitIfObserved clears exactly the Anthropic OAuth
+// account-level rate-limit generation observed by a successful usage refresh.
+func (r *accountRepository) ClearAnthropicOAuthRateLimitIfObserved(ctx context.Context, id int64, observedLimitedAt, observedResetAt time.Time) (bool, error) {
+	updated, err := r.client.Account.Update().
+		Where(
+			dbaccount.IDEQ(id),
+			dbaccount.PlatformEQ(service.PlatformAnthropic),
+			dbaccount.TypeEQ(service.AccountTypeOAuth),
+			dbaccount.RateLimitedAtEQ(observedLimitedAt),
+			dbaccount.RateLimitResetAtEQ(observedResetAt),
+		).
+		ClearRateLimitedAt().
+		ClearRateLimitResetAt().
+		Save(ctx)
+	if err != nil {
+		return false, err
+	}
+	if updated == 0 {
+		r.syncSchedulerAccountSnapshot(ctx, id)
+		return false, nil
+	}
+	if err := enqueueSchedulerOutbox(ctx, r.sql, service.SchedulerOutboxEventAccountChanged, &id, nil, nil); err != nil {
+		logger.LegacyPrintf("repository.account", "[SchedulerOutbox] enqueue Anthropic rate-limit clear failed: account=%d err=%v", id, err)
 	}
 	r.syncSchedulerAccountSnapshot(ctx, id)
 	return true, nil

@@ -1185,6 +1185,9 @@ func countKiroMessageContentTokens(ctx context.Context, alg anthropictokenizer.A
 		}
 		return total
 	case map[string]any:
+		if text := kiroImageURLFallback(typed); text != "" {
+			return alg.CountTokens(text)
+		}
 		if mediaType, source, ok := kiroImageTokenSource(typed); ok {
 			return kiropkg.EstimateImageTokens(ctx, mediaType, source)
 		}
@@ -1216,6 +1219,9 @@ func sanitizeKiroImagesForTokenEstimate(ctx context.Context, value any) (any, in
 		}
 		return out, tokens
 	case map[string]any:
+		if text := kiroImageURLFallback(typed); text != "" {
+			return map[string]any{"type": "text", "text": text}, 0
+		}
 		if mediaType, source, ok := kiroImageTokenSource(typed); ok {
 			return sanitizeKiroImageBlock(typed), kiropkg.EstimateImageTokens(ctx, mediaType, source)
 		}
@@ -1313,6 +1319,19 @@ func sanitizeKiroOpaqueDataBlock(value map[string]any, placeholder string) map[s
 		}
 	}
 	return out
+}
+
+// Anthropic 的 image.source.url 在 Kiro 直连时仅发送链接文本，估算时也不下载图片。
+func kiroImageURLFallback(block map[string]any) string {
+	if block["type"] != "image" {
+		return ""
+	}
+	source, _ := block["source"].(map[string]any)
+	if data, _ := source["data"].(string); strings.TrimSpace(data) != "" {
+		return ""
+	}
+	url, _ := source["url"].(string)
+	return kiropkg.ImageURLFallbackText(url)
 }
 
 func kiroImageTokenSource(value map[string]any) (mediaType, source string, ok bool) {

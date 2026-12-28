@@ -2640,7 +2640,7 @@ const kiroToolResultImageOnlyText = "[image attached]"
 
 // liftKiroToolResultImage 把 tool_result 里的图片块提到所在 user 消息的顶层 images
 // （Kiro 的 toolResult 没有图片字段），与顶层图片走同一条链路：历史去重、本地压缩。
-// isImage 表示 item 是否为图片块；placeholder 非空时（历史去重命中）应写进
+// isImage 表示 item 是否为图片块；placeholder 非空时（历史去重或 URL 回退）应写进
 // tool_result 文本。与 kiro.rs 的 extract_tool_result_content 一致。
 func liftKiroToolResultImage(item gjson.Result, seenImages kiroHistoryImageSet, images *[]KiroImage) (placeholder string, isImage bool) {
 	var key string
@@ -2650,6 +2650,9 @@ func liftKiroToolResultImage(item gjson.Result, seenImages kiroHistoryImageSet, 
 		mediaType := item.Get("source.media_type").String()
 		data := item.Get("source.data").String()
 		key = strings.TrimSpace(data)
+		if key == "" {
+			return ImageURLFallbackText(item.Get("source.url").String()), true
+		}
 		build = func() (KiroImage, bool) { return buildKiroImage(mediaType, data) }
 	case "image_url", "input_image":
 		url := strings.TrimSpace(item.Get("image_url.url").String())
@@ -2780,17 +2783,24 @@ func normalizeKiroImageFormat(format string) string {
 	}
 }
 
-func appendImageURLFallback(builder *strings.Builder, url string) {
+// ImageURLFallbackText 统一 Kiro 消息、工具结果和用量估算中的图片链接文本。
+func ImageURLFallbackText(url string) string {
 	url = strings.TrimSpace(url)
 	if url == "" {
+		return ""
+	}
+	return "[Image: " + url + "]"
+}
+
+func appendImageURLFallback(builder *strings.Builder, url string) {
+	text := ImageURLFallbackText(url)
+	if text == "" {
 		return
 	}
 	if strings.TrimSpace(builder.String()) != "" {
 		_, _ = builder.WriteString("\n")
 	}
-	_, _ = builder.WriteString("[Image: ")
-	_, _ = builder.WriteString(url)
-	_, _ = builder.WriteString("]")
+	_, _ = builder.WriteString(text)
 }
 
 func buildDocumentTextFallback(part gjson.Result) string {

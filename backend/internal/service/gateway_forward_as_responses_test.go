@@ -14,12 +14,46 @@ import (
 	"time"
 
 	"github.com/Wei-Shaw/sub2api/internal/config"
+	"github.com/Wei-Shaw/sub2api/internal/pkg/anthropictokenizer"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/apicompat"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/kiro"
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/require"
 	"github.com/tidwall/gjson"
 )
+
+func TestKiroResponsesRemoteToolImageKeepsURLWithoutFetching(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		t.Error("unexpected image download")
+		w.WriteHeader(http.StatusNotFound)
+	}))
+	defer server.Close()
+
+	url := server.URL + "/tool.png"
+	req, err := apicompat.ResponsesToAnthropicRequest(&apicompat.ResponsesRequest{
+		Model: "claude-sonnet-4-5",
+		Input: json.RawMessage(`[
+			{"type":"message","role":"user","content":"show image"},
+			{"type":"function_call","call_id":"call_A","name":"view_image","arguments":"{}"},
+			{"type":"function_call_output","call_id":"call_A","output":[{"type":"input_image","image_url":"` + url + `"}]}
+		]`),
+	})
+	require.NoError(t, err)
+	body, err := json.Marshal(req)
+	require.NoError(t, err)
+	built, err := kiro.BuildKiroPayloadWithContext(body, "claude-sonnet-4.5", "", "AI_EDITOR", nil)
+	require.NoError(t, err)
+	current := gjson.GetBytes(built.Payload, "conversationState.currentMessage.userInputMessage")
+	want := "[Image: " + url + "]"
+	require.Equal(t, want, current.Get("userInputMessageContext.toolResults.0.content.0.text").String())
+	require.False(t, current.Get("images").Exists())
+
+	toolResult := gjson.GetBytes(body, "messages.2.content.0").Value()
+	alg := anthropictokenizer.AlgorithmOfficial
+	require.Equal(t, alg.CountTokens(want), countKiroMessageContentTokens(t.Context(), alg, toolResult))
+	_, visualTokens := sanitizeKiroImagesForTokenEstimate(t.Context(), toolResult)
+	require.Zero(t, visualTokens)
+}
 
 func TestForwardAsResponsesKiroDirectUsesResponsesCacheProfile(t *testing.T) {
 	gin.SetMode(gin.TestMode)

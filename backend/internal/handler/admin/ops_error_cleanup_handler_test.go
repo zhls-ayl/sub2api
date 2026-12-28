@@ -49,7 +49,7 @@ func TestOpsHandlerDeleteErrorLogsAppliesErrorFacetFilters(t *testing.T) {
 	require.NotNil(t, repo.filter)
 	require.Equal(t, "request", repo.filter.Phase)
 	require.Equal(t, []string{"request"}, repo.filter.ErrorPhasesAny)
-	require.Equal(t, []string{"cyber_policy"}, repo.filter.ErrorTypesAny)
+	require.Equal(t, []string{"cyber_policy", service.ContentModerationActionClaudeSafeguard}, repo.filter.ErrorTypesAny)
 	require.Equal(t, []int{200}, repo.filter.StatusCodes)
 }
 

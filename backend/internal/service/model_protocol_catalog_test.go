@@ -326,10 +326,11 @@ func TestProtocolRulesWithProtocolSets(t *testing.T) {
 	}
 }
 
-// commandCodeCatalogTestSeq 保证每次 forward 的基址唯一：time.Now().UnixNano()
-// 在部分平台的分辨率不足，连续两次调用可能返回相同值，导致后一次 lookup 命中前一次
-// 写入的目录条目（缓存按地址隔离）。
-var commandCodeCatalogTestSeq atomic.Int64
+func clearTestModelProtocolCatalogEntry(key string) {
+	upstreamModelProtocols.mu.Lock()
+	defer upstreamModelProtocols.mu.Unlock()
+	delete(upstreamModelProtocols.entries, key)
+}
 
 // 经真实入口验证：目录声明模型支持入站协议时原样直通，不做协议转换。
 func TestCommandCodeGatewayPassesThroughCatalogProtocols(t *testing.T) {
@@ -339,7 +340,7 @@ func TestCommandCodeGatewayPassesThroughCatalogProtocols(t *testing.T) {
 	}
 	forward := func(t *testing.T, ingress routingMatrixIngress, model string, catalog map[string][]string) observation {
 		t.Helper()
-		base := fmt.Sprintf("http://cc-%s-%d.example", strings.ReplaceAll(t.Name(), "/", "-"), commandCodeCatalogTestSeq.Add(1))
+		const base = "http://cc-passthrough.example"
 		account := commandCodeTestAccount(12)
 		account.Credentials["api_base_urls"] = map[string]any{
 			APIProtocolChatCompletions: base + "/provider/v1",
@@ -348,6 +349,9 @@ func TestCommandCodeGatewayPassesThroughCatalogProtocols(t *testing.T) {
 		}
 		url := buildOpenAIModelsURL(base + "/provider/v1")
 		key := modelProtocolCatalogKey(account, url)
+		// A failed refresh preserves stale models. Isolate each forward even if
+		// the clock has not advanced since the previous successful lookup.
+		defer clearTestModelProtocolCatalogEntry(key)
 		if catalog != nil {
 			upstreamModelProtocols.store(key, catalog, nil, time.Now())
 		} else {
@@ -390,9 +394,11 @@ func TestCommandCodeGatewayPassesThroughCatalogProtocols(t *testing.T) {
 // 目录缺失时网关拉取目录，首个请求即按目录分流；自定义上游按账号各自拉取，并带上
 // 账号的请求头覆写。
 func TestCommandCodeGatewayFetchesModelCatalog(t *testing.T) {
-	base := fmt.Sprintf("http://cc-fetch-%d.example/provider/v1", time.Now().UnixNano())
+	const base = "http://cc-fetch.example/provider/v1"
 	newAccount := func(id int64) *Account {
 		account := commandCodeTestAccount(id)
+		key := modelProtocolCatalogKey(account, buildOpenAIModelsURL(base))
+		t.Cleanup(func() { clearTestModelProtocolCatalogEntry(key) })
 		account.Credentials["api_base_urls"] = map[string]any{
 			APIProtocolChatCompletions: base,
 			APIProtocolResponses:       base,

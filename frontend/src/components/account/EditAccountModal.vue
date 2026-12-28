@@ -2057,39 +2057,6 @@
       </div>
 
 
-      <div
-        v-if="supportsAccountSchedulingThresholdOverride"
-        class="border-t border-gray-200 pt-4 dark:border-dark-600"
-        data-testid="account-scheduling-threshold-section"
-      >
-        <div class="mb-3 flex items-center justify-between">
-          <div>
-            <label class="input-label mb-0">{{ t('admin.accounts.accountSchedulingThresholdOverride') }}</label>
-            <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">
-              {{ t('admin.accounts.accountSchedulingThresholdOverrideHint') }}
-            </p>
-          </div>
-          <input
-            v-model="accountSchedulingThresholdOverrideEnabled"
-            data-testid="account-scheduling-threshold-override-enabled"
-            type="checkbox"
-            class="h-4 w-4 rounded border-gray-300 text-primary-600 focus:ring-primary-500"
-          />
-        </div>
-        <div v-if="accountSchedulingThresholdOverrideEnabled">
-          <label class="input-label">{{ t('admin.accounts.accountSchedulingThresholdOverrideValue') }}</label>
-          <input
-            v-model.number="accountSchedulingThresholdOverrideValue"
-            data-testid="account-scheduling-threshold-override-value"
-            type="number"
-            min="1"
-            max="100"
-            class="input"
-          />
-          <p class="input-hint">{{ t('admin.accounts.accountSchedulingThresholdOverrideDisabledHint') }}</p>
-        </div>
-      </div>
-
       <!-- Intercept Warmup Requests (Anthropic/Antigravity) -->
       <div
         v-if="account?.platform === 'anthropic' || account?.platform === 'antigravity'"
@@ -2136,17 +2103,32 @@
         :type="account.type"
       />
 
-      <div class="grid grid-cols-2 gap-4 lg:grid-cols-4">
+      <div class="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
         <div>
           <label class="input-label">{{ t('admin.accounts.concurrency') }}</label>
-          <input v-model.number="form.concurrency" type="number" min="1" class="input"
-            @input="form.concurrency = Math.max(1, form.concurrency || 1)" />
+          <input
+            v-model.number="form.concurrency"
+            type="number"
+            inputmode="numeric"
+            min="1"
+            step="1"
+            placeholder="1"
+            class="input"
+            @blur="form.concurrency = normalizePositiveIntOnBlur(form.concurrency)"
+          />
         </div>
         <div>
           <label class="input-label">{{ t('admin.accounts.loadFactor') }}</label>
-          <input v-model.number="form.load_factor" type="number" min="1"
-            class="input" :placeholder="String(form.concurrency || 1)"
-            @input="form.load_factor = (form.load_factor &amp;&amp; form.load_factor >= 1) ? form.load_factor : null" />
+          <input
+            v-model.number="form.load_factor"
+            type="number"
+            inputmode="numeric"
+            min="1"
+            step="1"
+            class="input"
+            :placeholder="String(resolvePositiveIntInput(form.concurrency, 1))"
+            @blur="form.load_factor = resolveOptionalPositiveIntInput(form.load_factor)"
+          />
           <p class="input-hint">{{ t('admin.accounts.loadFactorHint') }}</p>
         </div>
         <div>
@@ -2154,9 +2136,13 @@
           <input
             v-model.number="form.priority"
             type="number"
+            inputmode="numeric"
             min="1"
+            step="1"
+            placeholder="1"
             class="input"
             data-tour="account-form-priority"
+            @blur="form.priority = normalizePositiveIntOnBlur(form.priority)"
           />
           <p class="input-hint">{{ t('admin.accounts.priorityHint') }}</p>
         </div>
@@ -2165,11 +2151,14 @@
           <input
             v-model.number="form.rate_multiplier"
             type="number"
+            inputmode="decimal"
             min="0"
             step="0.001"
+            placeholder="1"
             class="input disabled:cursor-not-allowed disabled:opacity-60"
             data-testid="account-rate-multiplier"
             :disabled="upstreamBillingRateSyncEnabled"
+            @blur="form.rate_multiplier = normalizeNonNegativeNumberOnBlur(form.rate_multiplier)"
           />
           <p class="input-hint">
             {{
@@ -2354,9 +2343,9 @@
         </div>
       </div>
 
-      <!-- OpenAI Codex server-side video_read bridge policy (direct OAuth only) -->
+      <!-- OpenAI Codex server-side video_read bridge policy (direct OAuth tri-state / API key explicit opt-in) -->
       <div
-        v-if="account?.platform === 'openai' && account?.type === 'oauth' && !isSparkShadow"
+        v-if="account?.platform === 'openai' && (account?.type === 'oauth' || account?.type === 'apikey') && !isSparkShadow"
         class="border-t border-gray-200 pt-4 dark:border-dark-600"
       >
         <div class="overflow-hidden rounded-lg border border-indigo-100 bg-indigo-50/60 shadow-sm dark:border-indigo-900/50 dark:bg-indigo-950/20">
@@ -2375,12 +2364,21 @@
                 </span>
               </div>
               <p class="mt-1 text-xs leading-5 text-slate-600 dark:text-slate-300">
-                {{ t('admin.accounts.openai.codexVideoReadBridgeDesc') }}
+                {{
+                  account?.type === 'apikey'
+                    ? t('admin.accounts.openai.codexVideoReadBridgeApiKeyDesc')
+                    : t('admin.accounts.openai.codexVideoReadBridgeDesc')
+                }}
               </p>
             </div>
           </div>
           <div class="border-t border-indigo-100 bg-white/70 p-2 dark:border-indigo-900/50 dark:bg-dark-800/70">
-            <div class="grid grid-cols-1 gap-2 sm:grid-cols-3">
+            <div
+              :class="[
+                'grid grid-cols-1 gap-2',
+                account?.type === 'apikey' ? 'sm:grid-cols-2' : 'sm:grid-cols-3'
+              ]"
+            >
               <button
                 v-for="option in codexVideoReadBridgeOptions"
                 :key="option.value"
@@ -3143,7 +3141,40 @@
         </div>
       </div>
 
-      <div>
+      <div
+        v-if="supportsAccountSchedulingThresholdOverride"
+        class="border-t border-gray-200 pt-4 dark:border-dark-600"
+        data-testid="account-scheduling-threshold-section"
+      >
+        <div class="mb-3 flex items-center justify-between">
+          <div>
+            <label class="input-label mb-0">{{ t('admin.accounts.accountSchedulingThresholdOverride') }}</label>
+            <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">
+              {{ t('admin.accounts.accountSchedulingThresholdOverrideHint') }}
+            </p>
+          </div>
+          <input
+            v-model="accountSchedulingThresholdOverrideEnabled"
+            data-testid="account-scheduling-threshold-override-enabled"
+            type="checkbox"
+            class="h-4 w-4 rounded border-gray-300 text-primary-600 focus:ring-primary-500"
+          />
+        </div>
+        <div v-if="accountSchedulingThresholdOverrideEnabled">
+          <label class="input-label">{{ t('admin.accounts.accountSchedulingThresholdOverrideValue') }}</label>
+          <input
+            v-model.number="accountSchedulingThresholdOverrideValue"
+            data-testid="account-scheduling-threshold-override-value"
+            type="number"
+            min="1"
+            max="100"
+            class="input"
+          />
+          <p class="input-hint">{{ t('admin.accounts.accountSchedulingThresholdOverrideDisabledHint') }}</p>
+        </div>
+      </div>
+
+      <div class="border-t border-gray-200 pt-4 dark:border-dark-600">
         <div class="flex items-center justify-between">
           <div>
             <label class="input-label mb-0">{{
@@ -3860,6 +3891,14 @@ import {
   type OpenAIImageSizeTier
 } from '@/components/account/openaiImageSizeTiers'
 import Toggle from '@/components/common/Toggle.vue'
+import {
+  normalizeNonNegativeNumberOnBlur,
+  normalizePositiveIntOnBlur,
+  resolveNonNegativeNumberInput,
+  resolveOptionalPositiveIntInput,
+  resolvePositiveIntInput,
+  type NumericInputValue
+} from '@/utils/numberInput'
 import Icon from '@/components/icons/Icon.vue'
 import ProxySelector from '@/components/common/ProxySelector.vue'
 import GroupSelector from '@/components/common/GroupSelector.vue'
@@ -4874,29 +4913,49 @@ const codexVideoReadBridgeOptions = computed<Array<{
   description: string
   selectedCardClass: string
   selectedDotClass: string
-}>>(() => [
-  {
-    value: 'inherit',
-    label: t('admin.accounts.openai.codexVideoReadBridgeInherit'),
-    description: t('admin.accounts.openai.codexVideoReadBridgeInheritDesc'),
-    selectedCardClass: 'border-indigo-300 bg-indigo-50 text-indigo-900 shadow-sm ring-1 ring-indigo-200 dark:border-indigo-700 dark:bg-indigo-900/25 dark:text-indigo-100 dark:ring-indigo-800',
-    selectedDotClass: 'border-indigo-500 bg-indigo-500 text-white'
-  },
-  {
-    value: 'enabled',
-    label: t('admin.accounts.openai.codexVideoReadBridgeEnabled'),
-    description: t('admin.accounts.openai.codexVideoReadBridgeEnabledDesc'),
-    selectedCardClass: 'border-emerald-300 bg-emerald-50 text-emerald-900 shadow-sm ring-1 ring-emerald-200 dark:border-emerald-700 dark:bg-emerald-900/25 dark:text-emerald-100 dark:ring-emerald-800',
-    selectedDotClass: 'border-emerald-500 bg-emerald-500 text-white'
-  },
-  {
-    value: 'disabled',
-    label: t('admin.accounts.openai.codexVideoReadBridgeDisabled'),
-    description: t('admin.accounts.openai.codexVideoReadBridgeDisabledDesc'),
-    selectedCardClass: 'border-amber-300 bg-amber-50 text-amber-900 shadow-sm ring-1 ring-amber-200 dark:border-amber-700 dark:bg-amber-900/25 dark:text-amber-100 dark:ring-amber-800',
-    selectedDotClass: 'border-amber-500 bg-amber-500 text-white'
+}>>(() => {
+  if (props.account?.type === 'apikey') {
+    return [
+      {
+        value: 'disabled',
+        label: t('admin.accounts.openai.codexVideoReadBridgeDisabled'),
+        description: t('admin.accounts.openai.codexVideoReadBridgeApiKeyDisabledDesc'),
+        selectedCardClass: 'border-amber-300 bg-amber-50 text-amber-900 shadow-sm ring-1 ring-amber-200 dark:border-amber-700 dark:bg-amber-900/25 dark:text-amber-100 dark:ring-amber-800',
+        selectedDotClass: 'border-amber-500 bg-amber-500 text-white'
+      },
+      {
+        value: 'enabled',
+        label: t('admin.accounts.openai.codexVideoReadBridgeEnabled'),
+        description: t('admin.accounts.openai.codexVideoReadBridgeApiKeyEnabledDesc'),
+        selectedCardClass: 'border-emerald-300 bg-emerald-50 text-emerald-900 shadow-sm ring-1 ring-emerald-200 dark:border-emerald-700 dark:bg-emerald-900/25 dark:text-emerald-100 dark:ring-emerald-800',
+        selectedDotClass: 'border-emerald-500 bg-emerald-500 text-white'
+      }
+    ]
   }
-])
+  return [
+    {
+      value: 'inherit',
+      label: t('admin.accounts.openai.codexVideoReadBridgeInherit'),
+      description: t('admin.accounts.openai.codexVideoReadBridgeInheritDesc'),
+      selectedCardClass: 'border-indigo-300 bg-indigo-50 text-indigo-900 shadow-sm ring-1 ring-indigo-200 dark:border-indigo-700 dark:bg-indigo-900/25 dark:text-indigo-100 dark:ring-indigo-800',
+      selectedDotClass: 'border-indigo-500 bg-indigo-500 text-white'
+    },
+    {
+      value: 'enabled',
+      label: t('admin.accounts.openai.codexVideoReadBridgeEnabled'),
+      description: t('admin.accounts.openai.codexVideoReadBridgeEnabledDesc'),
+      selectedCardClass: 'border-emerald-300 bg-emerald-50 text-emerald-900 shadow-sm ring-1 ring-emerald-200 dark:border-emerald-700 dark:bg-emerald-900/25 dark:text-emerald-100 dark:ring-emerald-800',
+      selectedDotClass: 'border-emerald-500 bg-emerald-500 text-white'
+    },
+    {
+      value: 'disabled',
+      label: t('admin.accounts.openai.codexVideoReadBridgeDisabled'),
+      description: t('admin.accounts.openai.codexVideoReadBridgeDisabledDesc'),
+      selectedCardClass: 'border-amber-300 bg-amber-50 text-amber-900 shadow-sm ring-1 ring-amber-200 dark:border-amber-700 dark:bg-amber-900/25 dark:text-amber-100 dark:ring-amber-800',
+      selectedDotClass: 'border-amber-500 bg-amber-500 text-white'
+    }
+  ]
+})
 const codexVideoReadBridgeBadgeLabel = computed(() => {
   switch (codexVideoReadBridgeMode.value) {
     case 'enabled':
@@ -5124,10 +5183,10 @@ const form = reactive({
   name: '',
   notes: '',
   proxy_id: null as number | null,
-  concurrency: 1,
-  load_factor: null as number | null,
-  priority: 1,
-  rate_multiplier: 1,
+  concurrency: 1 as NumericInputValue,
+  load_factor: null as NumericInputValue,
+  priority: 1 as NumericInputValue,
+  rate_multiplier: 1 as NumericInputValue,
   status: 'active' as 'active' | 'inactive' | 'error',
   group_ids: [] as number[],
   expires_at: null as number | null
@@ -5377,20 +5436,28 @@ const syncFormFromAccount = (newAccount: Account | null) => {
     } else if (codexImageGenerationBridgeValue === false) {
       codexImageToolMode.value = 'disabled'
     }
-    if (newAccount.type === 'oauth') {
+    if (newAccount.type === 'oauth' || newAccount.type === 'apikey') {
       const nestedOpenAIExtra =
         extra?.openai && typeof extra.openai === 'object' && !Array.isArray(extra.openai)
           ? (extra.openai as Record<string, unknown>)
           : undefined
+      const hasExplicitTopLevelNull =
+        extra !== undefined &&
+        Object.prototype.hasOwnProperty.call(extra, 'codex_video_read_bridge') &&
+        extra.codex_video_read_bridge === null
       const codexVideoReadBridgeValue =
         typeof extra?.codex_video_read_bridge === 'boolean'
           ? extra.codex_video_read_bridge
-          : typeof extra?.codex_video_read_bridge_enabled === 'boolean'
-            ? extra.codex_video_read_bridge_enabled
-            : typeof nestedOpenAIExtra?.codex_video_read_bridge === 'boolean'
-              ? nestedOpenAIExtra.codex_video_read_bridge
-              : nestedOpenAIExtra?.codex_video_read_bridge_enabled
-      if (codexVideoReadBridgeValue === true) {
+          : hasExplicitTopLevelNull
+            ? undefined
+            : typeof extra?.codex_video_read_bridge_enabled === 'boolean'
+              ? extra.codex_video_read_bridge_enabled
+              : typeof nestedOpenAIExtra?.codex_video_read_bridge === 'boolean'
+                ? nestedOpenAIExtra.codex_video_read_bridge
+                : nestedOpenAIExtra?.codex_video_read_bridge_enabled
+      if (newAccount.type === 'apikey') {
+        codexVideoReadBridgeMode.value = codexVideoReadBridgeValue === true ? 'enabled' : 'disabled'
+      } else if (codexVideoReadBridgeValue === true) {
         codexVideoReadBridgeMode.value = 'enabled'
       } else if (codexVideoReadBridgeValue === false) {
         codexVideoReadBridgeMode.value = 'disabled'
@@ -5651,7 +5718,7 @@ const syncFormFromAccount = (newAccount: Account | null) => {
       newAccount.platform === 'kiro' && !isKiroRelayAccount(newAccount) ? { kiroDirect: true } : undefined
     )
     if (
-      newAccount.platform === 'ollama_cloud' &&
+      (newAccount.platform === 'ollama_cloud' || newAccount.platform === 'typesafe') &&
       allowedModels.value.length === 0 &&
       modelMappings.value.length === 0 &&
       Array.isArray((newAccount.extra as Record<string, unknown> | undefined)?.allowed_models)
@@ -6441,11 +6508,12 @@ const handleSubmit = async () => {
     if (form.expires_at === null) {
       updatePayload.expires_at = 0
     }
+    // 数值字段允许清空编辑（清空后展示淡色默认占位 1），提交时统一归一化
+    updatePayload.concurrency = resolvePositiveIntInput(form.concurrency, 1)
+    updatePayload.priority = resolvePositiveIntInput(form.priority, 1)
+    updatePayload.rate_multiplier = resolveNonNegativeNumberInput(form.rate_multiplier, 1)
     // load_factor: 空值/NaN/0/负数 时发送 0（后端约定 <= 0 = 清除）
-    const lf = form.load_factor
-    if (lf == null || Number.isNaN(lf) || lf <= 0) {
-      updatePayload.load_factor = 0
-    }
+    updatePayload.load_factor = resolveOptionalPositiveIntInput(form.load_factor) ?? 0
     updatePayload.auto_pause_on_expired = autoPauseOnExpired.value
     if (props.account.type === 'apikey') {
       if (form.name === props.account.name) delete updatePayload.name
@@ -7190,7 +7258,7 @@ const handleSubmit = async () => {
           delete newExtra.codex_image_generation_explicit_tool_policy
       }
 
-      if (props.account.type === 'oauth' && !isSparkShadow.value) {
+      if ((props.account.type === 'oauth' || props.account.type === 'apikey') && !isSparkShadow.value) {
         delete newExtra.codex_video_read_bridge_enabled
         if (newExtra.openai && typeof newExtra.openai === 'object' && !Array.isArray(newExtra.openai)) {
           const openaiExtra = { ...(newExtra.openai as Record<string, unknown>) }
@@ -7202,15 +7270,23 @@ const handleSubmit = async () => {
             delete newExtra.openai
           }
         }
-        switch (codexVideoReadBridgeMode.value) {
-          case 'enabled':
+        if (props.account.type === 'apikey') {
+          if (codexVideoReadBridgeMode.value === 'enabled') {
             newExtra.codex_video_read_bridge = true
-            break
-          case 'disabled':
-            newExtra.codex_video_read_bridge = false
-            break
-          default:
+          } else {
             delete newExtra.codex_video_read_bridge
+          }
+        } else {
+          switch (codexVideoReadBridgeMode.value) {
+            case 'enabled':
+              newExtra.codex_video_read_bridge = true
+              break
+            case 'disabled':
+              newExtra.codex_video_read_bridge = false
+              break
+            default:
+              delete newExtra.codex_video_read_bridge
+          }
         }
       }
 
@@ -7287,7 +7363,10 @@ const handleSubmit = async () => {
         delete newExtra.upstream_billing_probe_enabled
         delete newExtra.upstream_billing_rate_sync_enabled
         delete newExtra.upstream_billing_group_sync_enabled
-        if (props.account.platform === 'ollama_cloud' && !isOpenAIModelRestrictionDisabled.value) {
+        if (
+          (props.account.platform === 'ollama_cloud' || props.account.platform === 'typesafe') &&
+          !isOpenAIModelRestrictionDisabled.value
+        ) {
           // 编辑弹窗统一通过 credentials.model_mapping 维护模型限制；清理历史 extra.allowed_models，
           // 防止清空模型保存后被旧 extra.allowed_models 静默复活或绕过空清单拒绝。
           delete newExtra.allowed_models
