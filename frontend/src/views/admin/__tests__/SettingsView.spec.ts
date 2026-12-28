@@ -15,6 +15,8 @@ const {
   updateSettings,
   getWebSearchEmulationConfig,
   updateWebSearchEmulationConfig,
+  getKiroMixedToolWebSearchConfig,
+  updateKiroMixedToolWebSearchConfig,
   getAdminApiKey,
   getOverloadCooldownSettings,
   getRateLimit429CooldownSettings,
@@ -43,6 +45,8 @@ const {
   updateSettings: vi.fn(),
   getWebSearchEmulationConfig: vi.fn(),
   updateWebSearchEmulationConfig: vi.fn(),
+  getKiroMixedToolWebSearchConfig: vi.fn(),
+  updateKiroMixedToolWebSearchConfig: vi.fn(),
   getAdminApiKey: vi.fn(),
   getOverloadCooldownSettings: vi.fn(),
   getRateLimit429CooldownSettings: vi.fn(),
@@ -90,6 +94,8 @@ vi.mock("@/api", () => ({
       updateSettings,
       getWebSearchEmulationConfig,
       updateWebSearchEmulationConfig,
+      getKiroMixedToolWebSearchConfig,
+      updateKiroMixedToolWebSearchConfig,
       getAdminApiKey,
       getOverloadCooldownSettings,
       getRateLimit429CooldownSettings,
@@ -593,6 +599,8 @@ describe("admin SettingsView payment visible method controls", () => {
     updateSettings.mockReset();
     getWebSearchEmulationConfig.mockReset();
     updateWebSearchEmulationConfig.mockReset();
+    getKiroMixedToolWebSearchConfig.mockReset();
+    updateKiroMixedToolWebSearchConfig.mockReset();
     getAdminApiKey.mockReset();
     getOverloadCooldownSettings.mockReset();
     getRateLimit429CooldownSettings.mockReset();
@@ -629,6 +637,8 @@ describe("admin SettingsView payment visible method controls", () => {
       enabled: false,
       providers: [],
     });
+    getKiroMixedToolWebSearchConfig.mockResolvedValue({ enabled: false });
+    updateKiroMixedToolWebSearchConfig.mockResolvedValue({ enabled: false });
     getAdminApiKey.mockResolvedValue({
       exists: false,
       masked_key: "",
@@ -1916,6 +1926,8 @@ describe("admin SettingsView wechat connect controls", () => {
     updateSettings.mockReset();
     getWebSearchEmulationConfig.mockReset();
     updateWebSearchEmulationConfig.mockReset();
+    getKiroMixedToolWebSearchConfig.mockReset();
+    updateKiroMixedToolWebSearchConfig.mockReset();
     getAdminApiKey.mockReset();
     getOverloadCooldownSettings.mockReset();
     getRateLimit429CooldownSettings.mockReset();
@@ -1951,6 +1963,8 @@ describe("admin SettingsView wechat connect controls", () => {
       enabled: false,
       providers: [],
     });
+    getKiroMixedToolWebSearchConfig.mockResolvedValue({ enabled: false });
+    updateKiroMixedToolWebSearchConfig.mockResolvedValue({ enabled: false });
     getAdminApiKey.mockResolvedValue({
       exists: false,
       masked_key: "",
@@ -2162,6 +2176,8 @@ describe("admin SettingsView platform quota matrix", () => {
     updateSettings.mockReset();
     getWebSearchEmulationConfig.mockReset();
     updateWebSearchEmulationConfig.mockReset();
+    getKiroMixedToolWebSearchConfig.mockReset();
+    updateKiroMixedToolWebSearchConfig.mockReset();
     getAdminApiKey.mockReset();
     getOverloadCooldownSettings.mockReset();
     getRateLimit429CooldownSettings.mockReset();
@@ -2188,6 +2204,8 @@ describe("admin SettingsView platform quota matrix", () => {
     }));
     getWebSearchEmulationConfig.mockResolvedValue({ enabled: false, providers: [] });
     updateWebSearchEmulationConfig.mockResolvedValue({ enabled: false, providers: [] });
+    getKiroMixedToolWebSearchConfig.mockResolvedValue({ enabled: false });
+    updateKiroMixedToolWebSearchConfig.mockResolvedValue({ enabled: false });
     getAdminApiKey.mockResolvedValue({ exists: false, masked_key: "" });
     getOverloadCooldownSettings.mockResolvedValue({});
     getRateLimit429CooldownSettings.mockResolvedValue({});
